@@ -158,7 +158,21 @@ export default async function ShipperLetterLabelPage({ params }: { params: Promi
             </div>
           </div>
 
-          <div className="flex-1" aria-hidden="true" />
+          <div
+            className="flex min-h-0 flex-1 items-center justify-center"
+            style={{ paddingTop: "0.12in", paddingBottom: "0.16in" }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element -- plain eager img guarantees the logo is loaded before print/PDF */}
+            <img
+              src="/images/ngs-logo-print-bw.png"
+              alt="NGS Nextlane Global Shipping"
+              width={1135}
+              height={462}
+              loading="eager"
+              decoding="sync"
+              style={{ width: "2.9in", maxWidth: "100%", maxHeight: "100%", height: "auto", objectFit: "contain" }}
+            />
+          </div>
 
           {/* Barcode, airplane, tracking number */}
           <div className="flex flex-col items-center pt-1.5">
