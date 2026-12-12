@@ -67,7 +67,10 @@ export type WhatsAppShipmentInfo = {
   status: string
   destination: string
   estimatedDelivery: string | null
+  footerLines?: string[]
 }
+
+const LETTER_AGENT_CONTACTS = ["📞 Ajan NGS Port-au-Prince: +509 3771 7434"]
 
 // Letters use their saved tracking status, falling back to the letter workflow status.
 export function letterWhatsAppInfo(letter: {
@@ -82,6 +85,7 @@ export function letterWhatsAppInfo(letter: {
     status: letter.tracking_status ?? letter.status,
     destination: letter.destination_city ? `${letter.destination_city}, Haiti` : "Haiti",
     estimatedDelivery: letter.estimated_delivery_date,
+    footerLines: LETTER_AGENT_CONTACTS,
   }
 }
 
@@ -115,6 +119,7 @@ export function buildWhatsAppMessage(name: string, info: WhatsAppShipmentInfo) {
     `Swiv koli w la isit: ${publicTrackingLink(info.trackingNumber)}`,
     "",
     "Mèsi paske w fè NGS konfyans!",
+    ...(info.footerLines?.length ? ["", ...info.footerLines] : []),
   ].join("\n")
 }
 
