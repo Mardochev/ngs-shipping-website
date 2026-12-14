@@ -3,6 +3,7 @@ import { getAdminSession } from "@/lib/session"
 import { getShipmentForPrint } from "@/lib/queries"
 import { getBarcodeSvg } from "@/lib/barcode"
 import { computeInvoice } from "@/lib/invoice-lines"
+import { getPickupOffice } from "@/lib/pickup-office"
 import { ThermalReceiptActions } from "@/components/admin/thermal-receipt-actions"
 import { PrintAirplaneIcon } from "@/components/print/print-airplane-icon"
 
@@ -84,6 +85,7 @@ export default async function ShipmentReceiptPage({ params }: { params: Promise<
   })
   const sender = shipment.customers
   const hasPerLbLines = isLegacy || lines.some((line) => line.mode !== "flat")
+  const pickupOffice = getPickupOffice(shipment.destination)
 
   return (
     <div className="receipt-page min-h-screen bg-navy-deep px-4 py-8">
@@ -140,6 +142,19 @@ export default async function ShipmentReceiptPage({ params }: { params: Promise<
           <p className="font-bold">{shipment.recipient_name || "—"}</p>
           {shipment.recipient_phone ? <p>{shipment.recipient_phone}</p> : null}
           <p className="font-bold">{shipment.destination}</p>
+
+          {pickupOffice ? (
+            <>
+              <Divider />
+              <Heading>{pickupOffice.title}</Heading>
+              {pickupOffice.addressLines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+              <p className="font-bold">
+                {pickupOffice.agentPhoneLabel}: {pickupOffice.agentPhone}
+              </p>
+            </>
+          ) : null}
 
           <Divider />
 

@@ -7,6 +7,7 @@ import { InvoiceActions } from "@/components/admin/invoice-actions"
 import { WhatsAppButton } from "@/components/admin/whatsapp-button"
 import { shipmentWhatsAppInfo } from "@/lib/whatsapp"
 import { computeInvoice } from "@/lib/invoice-lines"
+import { getPickupOffice } from "@/lib/pickup-office"
 
 // Invoice-specific company details (provided by NGS)
 const company = {
@@ -89,6 +90,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const invoiceNo = `INV-${shipment.tracking_number.replace(/[^0-9A-Za-z]/g, "").slice(-8).toUpperCase()}`
   const paymentStatus = shipment.payment_status ?? "UNPAID"
   const isPaid = paymentStatus === "PAID"
+  const pickupOffice = getPickupOffice(shipment.destination)
 
   // Sender is the saved customer account; recipient is who collects in Haiti.
   // Only show a separate "Sent by" block when they are different people.
@@ -216,6 +218,25 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
                 <p className="mt-1 text-sm font-semibold text-slate-900">{customer?.full_name}</p>
                 {customer?.phone && <p className="text-sm text-slate-700">Phone: {customer.phone}</p>}
                 {customer?.email && <p className="text-sm text-slate-500">{customer.email}</p>}
+              </div>
+            )}
+
+            {pickupOffice && (
+              <div className="rounded-lg bg-slate-50 p-3 print:[&_p]:text-[13px]">
+                <p className="text-xs font-bold uppercase tracking-wide" style={{ color: GOLD }}>
+                  {pickupOffice.title}
+                </p>
+                {pickupOffice.addressLines.map((line, index) => (
+                  <p
+                    key={line}
+                    className={index === 0 ? "mt-1 text-sm font-semibold text-slate-900" : "text-sm text-slate-500"}
+                  >
+                    {line}
+                  </p>
+                ))}
+                <p className="text-sm text-slate-700">
+                  {pickupOffice.agentPhoneLabel}: {pickupOffice.agentPhone}
+                </p>
               </div>
             )}
             </div>
