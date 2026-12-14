@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation"
 import { getAdminSession } from "@/lib/session"
 import { getShipperLetterById, listShipperLetterPayments } from "@/lib/shipper-letter-queries"
 import { getBarcodeSvg } from "@/lib/barcode"
+import { getPickupOffice } from "@/lib/pickup-office"
 import {
   formatShipperAddressLines,
   computeLetterLoad,
@@ -111,6 +112,7 @@ export default async function ShipperLetterReceiptPage({ params }: { params: Pro
     day: "numeric",
   })
   const specialInstructions = letter.special_instructions?.trim()
+  const pickupOffice = getPickupOffice(letter.destination_city)
 
   return (
     <div className="receipt-page min-h-screen bg-navy-deep px-4 py-8">
@@ -168,6 +170,19 @@ export default async function ShipperLetterReceiptPage({ params }: { params: Pro
           <Heading>To</Heading>
           <p className="font-bold">{letter.recipient_full_name}</p>
           <p className="font-bold">{letter.destination_city}, Haiti</p>
+
+          {pickupOffice ? (
+            <>
+              <Divider />
+              <Heading>{pickupOffice.title}</Heading>
+              {pickupOffice.addressLines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+              <p className="font-bold">
+                {pickupOffice.agentPhoneLabel}: {pickupOffice.agentPhone}
+              </p>
+            </>
+          ) : null}
 
           <Divider />
 
