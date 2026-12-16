@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation"
 import { getAdminSession } from "@/lib/session"
 import { getManifestById } from "@/lib/queries"
+import { finalCityLabel } from "@/lib/types"
 import {
   ManifestActions,
   RemovePackageButton,
@@ -47,7 +48,7 @@ export default async function ManifestPage({ params }: { params: Promise<{ id: s
     sender: p.customers?.full_name ?? "—",
     receiver: p.recipient_name ?? "—",
     phone: p.recipient_phone ?? "",
-    destination: p.destination ?? manifest.destination,
+    destination: finalCityLabel(p.destination ?? manifest.destination),
     description: p.description ?? "",
     status: p.status,
     quantity: p.quantity ?? 1,
@@ -62,7 +63,7 @@ export default async function ManifestPage({ params }: { params: Promise<{ id: s
     sender: l.shipper_full_name || "—",
     receiver: l.recipient_full_name || "—",
     phone: l.recipient_phone ?? "",
-    destination: l.destination_city,
+    destination: finalCityLabel(l.destination_city),
     description: l.package_description ?? "",
     status: l.status,
     quantity: Number(l.number_of_packages) || 0,
@@ -115,7 +116,7 @@ export default async function ManifestPage({ params }: { params: Promise<{ id: s
           {/* Meta */}
           <div className="grid grid-cols-2 gap-4 py-4 text-sm sm:grid-cols-4">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">Destination</p>
+              <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">Arrival destination</p>
               <p className="font-semibold">{manifest.destination}</p>
             </div>
             <div>
@@ -141,7 +142,7 @@ export default async function ManifestPage({ params }: { params: Promise<{ id: s
                   <th className="border border-neutral-300 px-2 py-2 font-semibold">Tracking #</th>
                   <th className="border border-neutral-300 px-2 py-2 font-semibold">Sender</th>
                   <th className="border border-neutral-300 px-2 py-2 font-semibold">Receiver</th>
-                  <th className="border border-neutral-300 px-2 py-2 font-semibold">Destination</th>
+                  <th className="border border-neutral-300 px-2 py-2 font-semibold">Final city</th>
                   <th className="border border-neutral-300 px-2 py-2 font-semibold">Description</th>
                   <th className="border border-neutral-300 px-2 py-2 font-semibold">Status</th>
                   <th className="border border-neutral-300 px-2 py-2 text-right font-semibold">Qty</th>

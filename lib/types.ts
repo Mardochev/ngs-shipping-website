@@ -158,6 +158,15 @@ export function letterMatchesDestination(city: string, destination: string) {
   return norm(destination.split(",")[0] ?? "") === norm(city)
 }
 
+// A manifest's destination is where the cargo lands; each package or letter
+// keeps its own final city. Shipper Letters store the bare city, so append the
+// country to match package destinations.
+export function finalCityLabel(value: string | null | undefined) {
+  const v = (value ?? "").trim()
+  if (!v) return "—"
+  return v.includes(",") ? v : `${v}, Haiti`
+}
+
 export type ManifestWithPackages = Manifest & {
   packages: ShipmentWithCustomer[]
   letters: ManifestLetter[]

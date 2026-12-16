@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { createManifest } from "@/lib/actions/manifests"
 import {
   MANIFEST_DESTINATIONS,
+  finalCityLabel,
   letterMatchesDestination,
   type ManifestLetter,
   type ShipmentWithCustomer,
@@ -14,6 +15,8 @@ import { SubmitButton } from "./submit-button"
 const inputClass =
   "w-full rounded-lg border border-input bg-navy-deep px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
 const labelClass = "text-xs font-medium uppercase tracking-wide text-muted-foreground"
+
+const ALL_CITIES = "all"
 
 export function ManifestBuilder({
   eligiblePackages,
@@ -31,22 +34,28 @@ export function ManifestBuilder({
   const [qty, setQty] = useState<Record<string, number>>({})
   const [val, setVal] = useState<Record<string, number>>({})
   const [destination, setDestination] = useState("")
+  const [cityFilter, setCityFilter] = useState<string>(ALL_CITIES)
 
-  // Only show packages whose destination matches the manifest destination so
-  // Okay and Okap packages never land on the same manifest by accident.
+  // The filter only changes what is listed; selections are kept across
+  // filter changes so one manifest can carry packages for several final cities.
   const visiblePackages = useMemo(
-    () => (destination ? eligiblePackages.filter((p) => p.destination === destination) : eligiblePackages),
-    [destination, eligiblePackages],
+    () =>
+      cityFilter === ALL_CITIES ? eligiblePackages : eligiblePackages.filter((p) => p.destination === cityFilter),
+    [cityFilter, eligiblePackages],
   )
   const visibleLetters = useMemo(
     () =>
-      destination
-        ? eligibleLetters.filter((l) => letterMatchesDestination(l.destination_city, destination))
-        : eligibleLetters,
-    [destination, eligibleLetters],
+      cityFilter === ALL_CITIES
+        ? eligibleLetters
+        : eligibleLetters.filter((l) => letterMatchesDestination(l.destination_city, cityFilter)),
+    [cityFilter, eligibleLetters],
   )
   const visibleCount = visiblePackages.length + visibleLetters.length
   const selectedCount = selected.size + selectedLetters.size
+  const visibleSelectedCount =
+    visiblePackages.filter((p) => selected.has(p.id)).length +
+    visibleLetters.filter((l) => selectedLetters.has(l.id)).length
+  const allVisibleSelected = visibleCount > 0 && visibleSelectedCount === visibleCount
 
   useEffect(() => {
     if (state?.manifestId) {
@@ -56,8 +65,8 @@ export function ManifestBuilder({
     }
   }, [state, onDone, router])
 
-  function toggle(id: string) {
-    setSelected((prev) => {
+  function toggleIn(setter: typeof setSelected, id: string) {
+    setter((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -65,39 +74,40 @@ export function ManifestBuilder({
     })
   }
 
-  function toggleLetter(id: string) {
-    setSelectedLetters((prev) => {
+  function toggleAllVisible() {
+    const packageIds = visiblePackages.map((p) => p.id)
+    const letterIds = visibleLetters.map((l) => l.id)
+    const apply = (prev: Set<string>, ids: string[]) => {
       const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      for (const id of ids) {
+        if (allVisibleSelected) next.delete(id)
+        else next.add(id)
+      }
       return next
-    })
-  }
-
-  function toggleAll() {
-    if (selectedCount === visibleCount) {
-      setSelected(new Set())
-      setSelectedLetters(new Set())
-    } else {
-      setSelected(new Set(visiblePackages.map((p) => p.id)))
-      setSelectedLetters(new Set(visibleLetters.map((l) => l.id)))
     }
+    setSelected((prev) => apply(prev, packageIds))
+    setSelectedLetters((prev) => apply(prev, letterIds))
   }
+
+  const selectedPackages = useMemo(
+    () => eligiblePackages.filter((p) => selected.has(p.id)),
+    [eligiblePackages, selected],
+  )
+  const selectedLetterRows = useMemo(
+    () => eligibleLetters.filter((l) => selectedLetters.has(l.id)),
+    [eligibleLetters, selectedLetters],
+  )
 
   const totals = useMemo(() => {
     let totalPackages = 0
     let totalWeight = 0
     let totalDeclaredValue = 0
-    for (const p of visiblePackages) {
-      if (!selected.has(p.id)) continue
-      const q = qty[p.id] ?? p.quantity ?? 1
-      const v = val[p.id] ?? Number(p.declared_value) ?? 0
-      totalPackages += q
+    for (const p of selectedPackages) {
+      totalPackages += qty[p.id] ?? p.quantity ?? 1
       totalWeight += Number(p.weight_lb) || 0
-      totalDeclaredValue += v
+      totalDeclaredValue += val[p.id] ?? (Number(p.declared_value) || 0)
     }
-    for (const l of visibleLetters) {
-      if (!selectedLetters.has(l.id)) continue
+    for (const l of selectedLetterRows) {
       totalPackages += Number(l.number_of_packages) || 0
       totalWeight += Number(l.total_weight) || 0
       totalDeclaredValue += Number(l.declared_value) || 0
@@ -107,9 +117,20 @@ export function ManifestBuilder({
       totalWeight: Math.round(totalWeight * 100) / 100,
       totalDeclaredValue: Math.round(totalDeclaredValue * 100) / 100,
     }
-  }, [selected, selectedLetters, qty, val, visiblePackages, visibleLetters])
+  }, [selectedPackages, selectedLetterRows, qty, val])
 
-  const allSelected = selectedCount === visibleCount && visibleCount > 0
+  const cityBreakdown = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const p of selectedPackages) {
+      const c = finalCityLabel(p.destination)
+      counts.set(c, (counts.get(c) ?? 0) + 1)
+    }
+    for (const l of selectedLetterRows) {
+      const c = finalCityLabel(l.destination_city)
+      counts.set(c, (counts.get(c) ?? 0) + 1)
+    }
+    return [...counts.entries()]
+  }, [selectedPackages, selectedLetterRows])
 
   return (
     <form action={formAction} className="flex flex-col gap-5">
@@ -122,25 +143,33 @@ export function ManifestBuilder({
         </p>
       )}
 
+      {/* Selected items are submitted from state, so items hidden by the filter are still saved. */}
+      {selectedPackages.map((p) => (
+        <span key={p.id} hidden>
+          <input type="hidden" name="package_ids" value={p.id} />
+          <input type="hidden" name={`qty_${p.id}`} value={qty[p.id] ?? p.quantity ?? 1} />
+          <input type="hidden" name={`val_${p.id}`} value={val[p.id] ?? (Number(p.declared_value) || 0)} />
+        </span>
+      ))}
+      {selectedLetterRows.map((l) => (
+        <input key={l.id} type="hidden" name="letter_ids" value={l.id} />
+      ))}
+
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-1.5">
           <label className={labelClass} htmlFor="destination">
-            Destination
+            Shipment arrival destination
           </label>
           <select
             id="destination"
             name="destination"
             value={destination}
-            onChange={(e) => {
-              setDestination(e.target.value)
-              setSelected(new Set())
-              setSelectedLetters(new Set())
-            }}
+            onChange={(e) => setDestination(e.target.value)}
             required
             className={inputClass}
           >
             <option value="" disabled>
-              — Choose destination —
+              — Choose where the cargo lands —
             </option>
             {MANIFEST_DESTINATIONS.map((d) => (
               <option key={d} value={d}>
@@ -159,12 +188,7 @@ export function ManifestBuilder({
           <label className={labelClass} htmlFor="carrier">
             Cargo carrier / airline
           </label>
-          <input
-            id="carrier"
-            name="carrier"
-            placeholder="e.g. Sunrise Airways"
-            className={inputClass}
-          />
+          <input id="carrier" name="carrier" placeholder="e.g. Sunrise Airways" className={inputClass} />
         </div>
         <div className="flex flex-col gap-1.5">
           <label className={labelClass} htmlFor="flight_number">
@@ -175,28 +199,52 @@ export function ManifestBuilder({
       </div>
 
       <div>
-        <div className="mb-2 flex items-center justify-between">
-          <p className={labelClass}>Ready for shipment ({visibleCount})</p>
-          {visibleCount > 0 && (
-            <button
-              type="button"
-              onClick={toggleAll}
-              className="text-xs font-semibold text-primary hover:underline"
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-col gap-1.5">
+            <label className={labelClass} htmlFor="city_filter">
+              Filter by final city
+            </label>
+            <select
+              id="city_filter"
+              value={cityFilter}
+              onChange={(e) => setCityFilter(e.target.value)}
+              className={`${inputClass} sm:w-64`}
             >
-              {allSelected ? "Clear all" : "Select all"}
-            </button>
-          )}
+              <option value={ALL_CITIES}>Tout destinasyon</option>
+              {MANIFEST_DESTINATIONS.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-4">
+            <p className={labelClass} aria-live="polite">
+              {selectedCount} selected · {visibleCount} shown
+            </p>
+            {visibleCount > 0 && (
+              <button
+                type="button"
+                onClick={toggleAllVisible}
+                className="text-xs font-semibold text-primary hover:underline"
+              >
+                {allVisibleSelected ? "Clear shown" : "Select shown"}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="max-h-80 overflow-auto rounded-xl border border-border">
           <table className="w-full text-left text-sm">
             <thead className="sticky top-0 bg-secondary/80 text-xs uppercase tracking-wide text-muted-foreground backdrop-blur">
               <tr>
-                <th className="px-3 py-2.5 font-semibold"> </th>
+                <th className="px-3 py-2.5 font-semibold">
+                  <span className="sr-only">Select</span>
+                </th>
                 <th className="px-3 py-2.5 font-semibold">Tracking #</th>
                 <th className="px-3 py-2.5 font-semibold">Sender</th>
                 <th className="px-3 py-2.5 font-semibold">Receiver</th>
-                <th className="px-3 py-2.5 font-semibold">Destination</th>
+                <th className="px-3 py-2.5 font-semibold">Final city</th>
                 <th className="px-3 py-2.5 font-semibold">Qty</th>
                 <th className="px-3 py-2.5 font-semibold">Weight</th>
                 <th className="px-3 py-2.5 font-semibold">Declared $</th>
@@ -206,9 +254,9 @@ export function ManifestBuilder({
               {visibleCount === 0 && (
                 <tr>
                   <td colSpan={8} className="px-3 py-8 text-center text-muted-foreground">
-                    {destination
-                      ? `No packages ready for ${destination}.`
-                      : "No packages ready for shipment."}
+                    {cityFilter === ALL_CITIES
+                      ? "No packages ready for shipment."
+                      : `No packages ready for ${cityFilter}.`}
                   </td>
                 </tr>
               )}
@@ -220,11 +268,10 @@ export function ManifestBuilder({
                       <input
                         type="checkbox"
                         checked={checked}
-                        onChange={() => toggle(p.id)}
+                        onChange={() => toggleIn(setSelected, p.id)}
                         className="h-4 w-4 accent-primary"
                         aria-label={`Select ${p.tracking_number}`}
                       />
-                      {checked && <input type="hidden" name="package_ids" value={p.id} />}
                     </td>
                     <td className="px-3 py-2.5 font-mono text-xs font-semibold text-foreground">
                       {p.tracking_number}
@@ -234,12 +281,12 @@ export function ManifestBuilder({
                       <div>{p.recipient_name ?? "—"}</div>
                       <div className="text-xs">{p.recipient_phone ?? ""}</div>
                     </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{p.destination}</td>
+                    <td className="px-3 py-2.5 font-medium text-foreground">{finalCityLabel(p.destination)}</td>
                     <td className="px-3 py-2.5">
                       <input
                         type="number"
                         min="1"
-                        name={`qty_${p.id}`}
+                        aria-label={`Quantity for ${p.tracking_number}`}
                         value={qty[p.id] ?? p.quantity ?? 1}
                         onChange={(e) =>
                           setQty((prev) => ({ ...prev, [p.id]: Math.max(1, Number(e.target.value) || 1) }))
@@ -254,8 +301,8 @@ export function ManifestBuilder({
                         type="number"
                         min="0"
                         step="0.01"
-                        name={`val_${p.id}`}
-                        value={val[p.id] ?? Number(p.declared_value) ?? 0}
+                        aria-label={`Declared value for ${p.tracking_number}`}
+                        value={val[p.id] ?? (Number(p.declared_value) || 0)}
                         onChange={(e) =>
                           setVal((prev) => ({ ...prev, [p.id]: Math.max(0, Number(e.target.value) || 0) }))
                         }
@@ -274,11 +321,10 @@ export function ManifestBuilder({
                       <input
                         type="checkbox"
                         checked={checked}
-                        onChange={() => toggleLetter(l.id)}
+                        onChange={() => toggleIn(setSelectedLetters, l.id)}
                         className="h-4 w-4 accent-primary"
                         aria-label={`Select ${l.reference_number}`}
                       />
-                      {checked && <input type="hidden" name="letter_ids" value={l.id} />}
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="font-mono text-xs font-semibold text-foreground">{l.reference_number}</div>
@@ -291,7 +337,9 @@ export function ManifestBuilder({
                       <div>{l.recipient_full_name}</div>
                       <div className="text-xs">{l.recipient_phone}</div>
                     </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{l.destination_city}</td>
+                    <td className="px-3 py-2.5 font-medium text-foreground">
+                      {finalCityLabel(l.destination_city)}
+                    </td>
                     <td className="px-3 py-2.5 text-muted-foreground">{l.number_of_packages}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{l.total_weight} lb</td>
                     <td className="px-3 py-2.5 text-muted-foreground">
@@ -303,6 +351,12 @@ export function ManifestBuilder({
             </tbody>
           </table>
         </div>
+
+        {cityBreakdown.length > 0 && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Selected by final city: {cityBreakdown.map(([c, n]) => `${c} (${n})`).join(" · ")}
+          </p>
+        )}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
