@@ -378,7 +378,12 @@ export function ManifestBuilder({
         </div>
       </div>
 
-      <div className="flex justify-end gap-3 pt-1">
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Generate Manifest needs a shipment date and a cargo carrier. If you don&apos;t have them yet, use Save as
+        Draft / Sove kòm bouyon. They&apos;ll show as &quot;Pou konfime&quot; until you add them with Edit / Modifye.
+      </p>
+
+      <div className="flex flex-wrap justify-end gap-3 pt-1">
         <button
           type="button"
           onClick={onDone}
@@ -386,7 +391,12 @@ export function ManifestBuilder({
         >
           Cancel
         </button>
-        <SubmitButton pendingText="Generating...">Generate Manifest</SubmitButton>
+        <SubmitButton name="intent" value="draft" variant="secondary" pendingText="Saving draft...">
+          Save as Draft / Sove kòm bouyon
+        </SubmitButton>
+        <SubmitButton name="intent" value="generate" pendingText="Generating...">
+          Generate Manifest
+        </SubmitButton>
       </div>
     </form>
   )

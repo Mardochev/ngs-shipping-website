@@ -121,11 +121,19 @@ export default async function ManifestPage({ params }: { params: Promise<{ id: s
             </div>
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">Shipment date</p>
-              <p className="font-semibold">{formatDate(manifest.shipment_date)}</p>
+              {manifest.shipment_date ? (
+                <p className="font-semibold">{formatDate(manifest.shipment_date)}</p>
+              ) : (
+                <p className="font-semibold italic text-amber-700">Pou konfime</p>
+              )}
             </div>
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">Carrier</p>
-              <p className="font-semibold">{manifest.carrier || "—"}</p>
+              {manifest.carrier ? (
+                <p className="font-semibold">{manifest.carrier}</p>
+              ) : (
+                <p className="font-semibold italic text-amber-700">Pou konfime</p>
+              )}
             </div>
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">Flight / Ref #</p>
