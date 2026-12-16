@@ -96,6 +96,7 @@ async function createManifestUnsafe(formData: FormData): Promise<ActionResult> {
   const flightNumber = String(formData.get("flight_number") ?? "").trim()
   const packageIds = (formData.getAll("package_ids") as string[]).filter(Boolean)
   const letterIds = (formData.getAll("letter_ids") as string[]).filter(Boolean)
+  const isDraft = formData.get("intent") === "draft"
 
   if (!MANIFEST_DESTINATIONS.includes(destination as (typeof MANIFEST_DESTINATIONS)[number])) {
     return { error: "Please choose a valid destination." }
@@ -103,6 +104,8 @@ async function createManifestUnsafe(formData: FormData): Promise<ActionResult> {
   if (packageIds.length === 0 && letterIds.length === 0) {
     return { error: "Select at least one package or Shipper Letter to add to the manifest." }
   }
+  const headerError = validateHeader(shipmentDate, carrier, flightNumber, !isDraft)
+  if (headerError) return { error: headerError }
 
   if (letterIds.length > 0) {
     const [{ data: letterRows, error: lettersError }, { data: existingLinks, error: linksError }] =
@@ -161,7 +164,7 @@ async function createManifestUnsafe(formData: FormData): Promise<ActionResult> {
       shipment_date: shipmentDate || null,
       carrier: carrier || null,
       flight_number: flightNumber || null,
-      status: "Manifested",
+      status: isDraft ? "Draft" : "Manifested",
     })
     .select("id")
     .single()
@@ -181,11 +184,13 @@ async function createManifestUnsafe(formData: FormData): Promise<ActionResult> {
   }
 
   if (packageIds.length > 0) {
-    // Attach packages and flip their status to Manifested. The manifest_id
-    // guard stops a package from being taken by two manifests at once.
+    // Attach packages (reserving them for this manifest). A draft keeps them at
+    // Ready for Shipment until it is confirmed. The manifest_id guard stops a
+    // package from being taken by two manifests at once.
+    const packageStatus = MANIFEST_TO_PACKAGE_STATUS[isDraft ? "Draft" : "Manifested"]
     const { data: attached, error: attachError } = await supabase
       .from("packages")
-      .update({ manifest_id: manifestId, status: "Manifested", updated_at: new Date().toISOString() })
+      .update({ manifest_id: manifestId, status: packageStatus, updated_at: new Date().toISOString() })
       .in("id", packageIds)
       .is("manifest_id", null)
       .select("id")
@@ -195,14 +200,16 @@ async function createManifestUnsafe(formData: FormData): Promise<ActionResult> {
     }
 
     // Write a tracking event per package so public tracking reflects the change.
-    await supabase.from("tracking_events").insert(
-      packageIds.map((pid) => ({
-        package_id: pid,
-        status: "Manifested",
-        location: "Pompano Beach, Florida, USA",
-        note: `Added to manifest ${manifestNumber}`,
-      })),
-    )
+    if (!isDraft) {
+      await supabase.from("tracking_events").insert(
+        packageIds.map((pid) => ({
+          package_id: pid,
+          status: "Manifested",
+          location: "Pompano Beach, Florida, USA",
+          note: `Added to manifest ${manifestNumber}`,
+        })),
+      )
+    }
   }
 
   // Shipper Letters are linked, not copied, so the letter record is unchanged.
@@ -217,7 +224,29 @@ async function createManifestUnsafe(formData: FormData): Promise<ActionResult> {
 
   revalidatePath("/admin")
   revalidatePath(`/admin/manifests/${manifestId}`)
-  return { success: `Manifest ${manifestNumber} created.`, manifestId }
+  return {
+    success: isDraft ? `Draft manifest ${manifestNumber} saved.` : `Manifest ${manifestNumber} created.`,
+    manifestId,
+  }
+}
+
+const MAX_CARRIER_LENGTH = 100
+const MAX_FLIGHT_LENGTH = 50
+
+// Validate the editable header fields. Date and carrier are only required once
+// a manifest leaves Draft; a draft shows them as "Pou konfime".
+function validateHeader(shipmentDate: string, carrier: string, flightNumber: string, requireConfirmed: boolean) {
+  if (shipmentDate && (!/^\d{4}-\d{2}-\d{2}$/.test(shipmentDate) || Number.isNaN(Date.parse(shipmentDate)))) {
+    return "Please enter a valid shipment date."
+  }
+  if (carrier.length > MAX_CARRIER_LENGTH) return `Cargo carrier must be ${MAX_CARRIER_LENGTH} characters or fewer.`
+  if (flightNumber.length > MAX_FLIGHT_LENGTH) {
+    return `Flight / reference number must be ${MAX_FLIGHT_LENGTH} characters or fewer.`
+  }
+  if (requireConfirmed && (!shipmentDate || !carrier)) {
+    return "Fill in the shipment date and cargo carrier, or use Save as Draft / Sove kòm bouyon to fill them in later."
+  }
+  return null
 }
 
 // Update manifest header fields.
@@ -236,6 +265,19 @@ export async function updateManifest(_prev: ActionResult, formData: FormData): P
     return { error: "Please choose a valid destination." }
   }
 
+  const { data: current, error: fetchError } = await supabase
+    .from("manifests")
+    .select("status")
+    .eq("id", id)
+    .maybeSingle()
+  if (fetchError) return { error: `The manifest could not be saved: ${fetchError.message}` }
+  if (!current) return { error: "This manifest no longer exists." }
+
+  // Only the header changes here; the manifest number, its packages and
+  // Shipper Letters, and each item's final city stay as they are.
+  const headerError = validateHeader(shipmentDate, carrier, flightNumber, current.status !== "Draft")
+  if (headerError) return { error: headerError }
+
   const { error } = await supabase
     .from("manifests")
     .update({
@@ -246,7 +288,7 @@ export async function updateManifest(_prev: ActionResult, formData: FormData): P
       updated_at: new Date().toISOString(),
     })
     .eq("id", id)
-  if (error) return { error: error.message }
+  if (error) return { error: `The manifest could not be saved: ${error.message}` }
 
   revalidatePath(`/admin/manifests/${id}`)
   revalidatePath("/admin")
@@ -263,10 +305,13 @@ export async function updateManifestStatus(formData: FormData): Promise<void> {
 
   const { data: manifest } = await supabase
     .from("manifests")
-    .select("manifest_number")
+    .select("manifest_number, shipment_date, carrier")
     .eq("id", id)
     .maybeSingle()
-  const manifestNumber = (manifest?.manifest_number as string) ?? ""
+  if (!manifest) return
+  // A draft can't leave Draft until its date and carrier are confirmed.
+  if (status !== "Draft" && (!manifest.shipment_date || !manifest.carrier)) return
+  const manifestNumber = (manifest.manifest_number as string) ?? ""
 
   await supabase
     .from("manifests")
@@ -288,7 +333,7 @@ export async function updateManifestStatus(formData: FormData): Promise<void> {
         package_id: pid,
         status: packageStatus,
         location:
-          status === "Departed USA"
+          status === "Departed USA" || status === "Manifested" || status === "Draft"
             ? "Pompano Beach, Florida, USA"
             : status === "Arrived Haiti" || status === "Closed"
               ? "Haiti"
