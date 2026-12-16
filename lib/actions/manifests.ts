@@ -7,7 +7,6 @@ import {
   MANIFEST_DESTINATIONS,
   MANIFEST_STATUSES,
   MANIFEST_TO_PACKAGE_STATUS,
-  letterMatchesDestination,
   type ManifestStatus,
 } from "@/lib/types"
 
@@ -69,8 +68,25 @@ async function recalcTotals(manifestId: string) {
     .eq("id", manifestId)
 }
 
-// Create a new manifest from a set of selected packages.
+function errorMessage(err: unknown) {
+  if (err instanceof Error) return err.message
+  if (err && typeof err === "object" && "message" in err) return String((err as { message: unknown }).message)
+  return "Unknown error"
+}
+
+// Create a new manifest from a set of selected packages and Shipper Letters.
+// The manifest destination is where the cargo lands; each item keeps its own
+// final city, so one Port-au-Prince manifest can carry Cap-Haïtien and Les
+// Cayes items too.
 export async function createManifest(_prev: ActionResult, formData: FormData): Promise<ActionResult> {
+  try {
+    return await createManifestUnsafe(formData)
+  } catch (err) {
+    return { error: `The manifest could not be saved: ${errorMessage(err)}` }
+  }
+}
+
+async function createManifestUnsafe(formData: FormData): Promise<ActionResult> {
   await requireAdmin()
   const supabase = getServiceClient()
 
@@ -89,32 +105,32 @@ export async function createManifest(_prev: ActionResult, formData: FormData): P
   }
 
   if (letterIds.length > 0) {
-    const [{ data: letterRows }, { data: existingLinks }] = await Promise.all([
-      supabase.from("shipper_letters").select("id, destination_city").in("id", letterIds),
-      supabase.from("manifest_shipper_letters").select("shipper_letter_id").in("shipper_letter_id", letterIds),
-    ])
-    const found = (letterRows ?? []) as { id: string; destination_city: string }[]
-    if (found.length !== letterIds.length) return { error: "One or more Shipper Letters no longer exist." }
-    if (found.some((l) => !letterMatchesDestination(l.destination_city, destination))) {
-      return { error: `All Shipper Letters must ship to ${destination}. Remove letters for other destinations.` }
+    const [{ data: letterRows, error: lettersError }, { data: existingLinks, error: linksError }] =
+      await Promise.all([
+        supabase.from("shipper_letters").select("id").in("id", letterIds),
+        supabase.from("manifest_shipper_letters").select("shipper_letter_id").in("shipper_letter_id", letterIds),
+      ])
+    if (lettersError || linksError) throw lettersError ?? linksError
+    if ((letterRows ?? []).length !== letterIds.length) {
+      return { error: "One or more Shipper Letters no longer exist. Refresh and try again." }
     }
     if ((existingLinks ?? []).length > 0) {
-      return { error: "One or more Shipper Letters are already on another manifest." }
+      return { error: "One or more Shipper Letters are already on another manifest. Refresh and try again." }
     }
   }
 
-  // Safety: every selected package must ship to the manifest's destination, so
-  // Okay and Okap packages can never be mixed on the same manifest.
   if (packageIds.length > 0) {
-    const { data: destRows } = await supabase
+    const { data: pkgRows, error: pkgError } = await supabase
       .from("packages")
-      .select("id, destination")
+      .select("id, manifest_id")
       .in("id", packageIds)
-    const mismatched = (destRows ?? []).filter(
-      (p) => (p as { destination: string }).destination !== destination,
-    )
-    if (mismatched.length > 0) {
-      return { error: `All packages must ship to ${destination}. Remove packages for other destinations.` }
+    if (pkgError) throw pkgError
+    const rows = (pkgRows ?? []) as { id: string; manifest_id: string | null }[]
+    if (rows.length !== packageIds.length) {
+      return { error: "One or more packages no longer exist. Refresh and try again." }
+    }
+    if (rows.some((p) => p.manifest_id)) {
+      return { error: "One or more packages are already on another manifest. Refresh and try again." }
     }
   }
 
@@ -149,17 +165,34 @@ export async function createManifest(_prev: ActionResult, formData: FormData): P
     })
     .select("id")
     .single()
-  if (error) return { error: error.message }
+  if (error) return { error: `The manifest could not be saved: ${error.message}` }
 
   const manifestId = manifest.id as string
 
+  // Undo a partially saved manifest so a failure never leaves items half attached.
+  async function rollback(message: string): Promise<ActionResult> {
+    await supabase.from("manifest_shipper_letters").delete().eq("manifest_id", manifestId)
+    await supabase
+      .from("packages")
+      .update({ manifest_id: null, status: "Ready for Shipment" })
+      .eq("manifest_id", manifestId)
+    await supabase.from("manifests").delete().eq("id", manifestId)
+    return { error: `The manifest could not be saved: ${message}` }
+  }
+
   if (packageIds.length > 0) {
-    // Attach packages and flip their status to Manifested.
-    const { error: attachError } = await supabase
+    // Attach packages and flip their status to Manifested. The manifest_id
+    // guard stops a package from being taken by two manifests at once.
+    const { data: attached, error: attachError } = await supabase
       .from("packages")
       .update({ manifest_id: manifestId, status: "Manifested", updated_at: new Date().toISOString() })
       .in("id", packageIds)
-    if (attachError) return { error: attachError.message }
+      .is("manifest_id", null)
+      .select("id")
+    if (attachError) return rollback(attachError.message)
+    if ((attached ?? []).length !== packageIds.length) {
+      return rollback("one or more packages were added to another manifest. Refresh and try again.")
+    }
 
     // Write a tracking event per package so public tracking reflects the change.
     await supabase.from("tracking_events").insert(
@@ -177,7 +210,7 @@ export async function createManifest(_prev: ActionResult, formData: FormData): P
     const { error: linkError } = await supabase
       .from("manifest_shipper_letters")
       .insert(letterIds.map((lid) => ({ manifest_id: manifestId, shipper_letter_id: lid })))
-    if (linkError) return { error: linkError.message }
+    if (linkError) return rollback(linkError.message)
   }
 
   await recalcTotals(manifestId)
@@ -328,30 +361,23 @@ export async function addPackagesToManifest(formData: FormData): Promise<void> {
 
   const { data: manifest } = await supabase
     .from("manifests")
-    .select("manifest_number, status, destination")
+    .select("manifest_number, status")
     .eq("id", manifestId)
     .maybeSingle()
-  const manifestNumber = (manifest?.manifest_number as string) ?? ""
-  const manifestStatus = (manifest?.status as ManifestStatus) ?? "Manifested"
-  const manifestDestination = (manifest?.destination as string) ?? ""
+  if (!manifest) return
+  const manifestNumber = (manifest.manifest_number as string) ?? ""
+  const manifestStatus = (manifest.status as ManifestStatus) ?? "Manifested"
   const packageStatus = MANIFEST_TO_PACKAGE_STATUS[manifestStatus]
 
-  // Only attach packages that ship to this manifest's destination so Okay and
-  // Okap packages can never be mixed together.
-  const { data: destRows } = await supabase
-    .from("packages")
-    .select("id, destination")
-    .in("id", packageIds)
-  const eligibleIds = (destRows ?? [])
-    .filter((p) => (p as { destination: string }).destination === manifestDestination)
-    .map((p) => (p as { id: string }).id)
-  if (eligibleIds.length === 0) return
-
-  await supabase
+  // Packages keep their own final city, so any unassigned package can join.
+  const { data: attached } = await supabase
     .from("packages")
     .update({ manifest_id: manifestId, status: packageStatus, updated_at: new Date().toISOString() })
-    .in("id", eligibleIds)
+    .in("id", packageIds)
     .is("manifest_id", null)
+    .select("id")
+  const eligibleIds = (attached ?? []).map((p) => (p as { id: string }).id)
+  if (eligibleIds.length === 0) return
 
   await supabase.from("tracking_events").insert(
     eligibleIds.map((pid) => ({
