@@ -70,7 +70,32 @@ export type WhatsAppShipmentInfo = {
   footerLines?: string[]
 }
 
-const LETTER_AGENT_CONTACTS = ["📞 Ajan NGS Port-au-Prince: +509 3771 7434"]
+const NGS_AGENTS = [
+  { city: "Cap-Haïtien", phone: "+509 3293 5326", keys: ["caphaitien", "okap", "lecap"] },
+  { city: "Port-au-Prince", phone: "+509 3771 7434", keys: ["portauprince", "potoprens"] },
+  { city: "Les Cayes", phone: "+509 4723 5752", keys: ["lescayes", "okay", "cayes"] },
+]
+
+function normalizeCityKey(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "")
+}
+
+// Destinations are stored as "Port-au-Prince, Haiti" (shipments) or "Port-au-Prince" (letters),
+// so only the city part before the first comma is matched.
+export function getNgsAgent(destination: string | null | undefined) {
+  const cityKey = normalizeCityKey((destination ?? "").split(",")[0])
+  if (!cityKey) return null
+  return NGS_AGENTS.find((agent) => agent.keys.includes(cityKey)) ?? null
+}
+
+function agentFooterLines(destination: string | null | undefined) {
+  const agent = getNgsAgent(destination)
+  return agent ? [`📍 Ajan NGS ${agent.city}: ${agent.phone}`] : []
+}
 
 // Letters use their saved tracking status, falling back to the letter workflow status.
 export function letterWhatsAppInfo(letter: {
@@ -85,7 +110,7 @@ export function letterWhatsAppInfo(letter: {
     status: letter.tracking_status ?? letter.status,
     destination: letter.destination_city ? `${letter.destination_city}, Haiti` : "Haiti",
     estimatedDelivery: letter.estimated_delivery_date,
-    footerLines: LETTER_AGENT_CONTACTS,
+    footerLines: agentFooterLines(letter.destination_city),
   }
 }
 
@@ -100,6 +125,7 @@ export function shipmentWhatsAppInfo(shipment: {
     status: shipment.status,
     destination: shipment.destination,
     estimatedDelivery: shipment.estimated_delivery,
+    footerLines: agentFooterLines(shipment.destination),
   }
 }
 
